@@ -53,28 +53,17 @@ from __future__ import annotations
 
 import pywikibot
 from pywikibot import pagegenerators
-from pywikibot.bot import (
-    AutomaticTWSummaryBot,
-    ConfigParserBot,
-    ExistingPageBot,
-    SingleSiteBot,
-)
+from pywikibot.bot import ExistingPageBot
 
+from datetime import datetime
+from mwparserfromhell import parse
 
 # This is required for the text that is shown when you run this script
 # with the parameter -help.
 docuReplacements = {'&params;': pagegenerators.parameterHelp}  # noqa: N816
 
 
-class BasicBot(
-    # Refer pywikobot.bot for generic bot classes
-    SingleSiteBot,  # A bot only working on one site
-    ConfigParserBot,  # A bot which reads options from scripts.ini setting file
-    # CurrentPageBot,  # Sets 'current_page'. Process it in treat_page method.
-    #                  # Not needed here because we have subclasses
-    ExistingPageBot,  # CurrentPageBot which only treats existing pages
-    AutomaticTWSummaryBot,  # Automatically defines summary; needs summary_key
-):
+class BasicBot(ExistingPageBot):
 
     """
     An incomplete sample bot.
@@ -93,7 +82,7 @@ class BasicBot(
     update_options = {
         'replace': False,  # delete old text and write the new text
         'summary': None,  # your own bot summary
-        'text': 'Test',  # add this text from option. 'Test' is default
+        'text': '',  # add this text from option. 'Test' is default
         'top': False,  # append text on top of the page
         'outpage': 'User:mastiBot/test',  # default output page
         'maxlines': 1000,  # default number of entries per page
@@ -101,11 +90,18 @@ class BasicBot(
         'negative': False,  # if True negate behavior i.e. mark pages that DO NOT contain search string
     }
 
-    def run(self):
-
-        header = f'Ta strona jest okresowo uaktualniana przez [[Wikipedysta:MastiBot|MastiBota]]. Ostatnia aktualizacja ~~~~~. \n'
+    @staticmethod
+    def header(text, date):
+        header = f'Ta strona jest okresowo uaktualniana przez [[Wikipedysta:MastiBot|MastiBota]]. Ostatnia aktualizacja {date}. \n'
         header += f'Wszelkie uwagi proszę zgłaszać w [[Dyskusja_Wikipedysty:Masti|dyskusji operatora]].\n\n'
-        header += f'{self.opt.text}\n\n'
+        header += f'{text}\n\n'
+        return header
+
+    @staticmethod
+    def footer(counter):
+        return f'\n\nPrzetworzono {counter} stron.'
+
+    def run(self):
 
         reflinks = []  # initiate list
         counter = 0
@@ -114,30 +110,31 @@ class BasicBot(
             counter += 1
             # if self.opt.test:
                 # pywikibot.output('Treating #%i (%i marked): %s' % (counter, marked, tpage.title()))
-            pywikibot.output(f'Treating #{counter} ({marked} marked): {tpage.title()}')
-            refs = self.treat(tpage)  # get (name)
-            # if self.opt.test:
-            # pywikibot.output('%s' % refs)
-            if refs:
+            pywikibot.output(f'Treating #{counter} ({marked} marked): {tpage.title(as_link=True)}')
+            if not self.treat(tpage):  # get (name)
                 reflinks.append(tpage.title(as_link=True))
                 marked += 1
 
-        footer = f'\n\nPrzetworzono {counter} stron.'
-
         outputpage = self.opt.outpage
 
-        return self.generateresultspage(reflinks, outputpage, header, footer)
+        self.generateresultspage(reflinks, outputpage, self.header(self.opt.text, datetime.now().strftime('%Y-%m-%d %H:%M:%S')), self.footer(counter))
 
-    def treat(self, page):
+    def treat(self, page) -> bool:
         # search for imagelinks in page
         # quit after first one
-        # found = False
-        for i in page.imagelinks():
+
+        if '<gallery>' in page.text:
+            return True
+
+        parsed = parse(page.text)  # parse page content
+        for link in parsed.filter_wikilinks():
             if self.opt.test:
-                pywikibot.output(i.title())
-            if not self.excluded_image(i.title()):
-                return page.title()
-        return None
+                pywikibot.output(f'Wikilink:{link}')
+            if link.title.lower().startswith(('plik', 'file')):
+                if self.opt.test:
+                    pywikibot.output(f'Image found!')
+                return True
+        return False
 
     @staticmethod
     def excluded_image(title):
@@ -158,19 +155,17 @@ class BasicBot(
         finalpage = header
         if self.opt.test:
             pywikibot.output('GENERATING RESULTS')
-        for p in redirlist:
-            if self.opt.test:
-                pywikibot.output(p)
-            finalpage += '\n# ' + p
-            linecount += 1
-            if linecount >= maxlines:
-                break
+        p = redirlist[:maxlines]
+        if len(p):
+            finalpage += '\n# '
+        finalpage += '\n# '.join(p)
 
         finalpage += footer
         outpage = pywikibot.Page(pywikibot.Site(), pagename)
         outpage.text = finalpage
         if self.opt.test:
             pywikibot.output(outpage.title())
+            pywikibot.output(outpage.text)
 
         outpage.save(summary=self.opt.summary)
         return None
